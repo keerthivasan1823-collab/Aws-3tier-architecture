@@ -3,6 +3,7 @@ require("dotenv").config();
 
 const express = require("express");
 const cors = require("cors");
+const bcrypt = require("bcryptjs");
 const db = require("./db");
 
 const app = express();
@@ -13,209 +14,179 @@ app.use(cors({
 
 app.use(express.json());
 
-// TEST API
+// HEALTH CHECK
 app.get("/api/health", async (req, res) => {
-
     try {
-
         await db.query("SELECT 1");
 
         res.json({
             message: "Backend and MySQL connected"
         });
-
     } catch (error) {
-
+        console.error(error);
         res.status(500).json({
             message: "Database connection failed"
         });
-
     }
-
 });
 
-// GET ALL EMPLOYEES
-app.get("/api/employees", async (req, res) => {
-
+// GET ALL USERS
+app.get("/api/users", async (req, res) => {
     try {
-
-        const [result] = await db.query(
-            "SELECT * FROM employees ORDER BY id DESC"
+        const [users] = await db.execute(
+            "SELECT id, username, email FROM users ORDER BY id DESC"
         );
 
-        res.json(result);
-
+        res.json(users);
     } catch (error) {
-
-        res.status(500).json({
-            message: error.message
-        });
-
+        console.error(error);
+        res.status(500).json({ message: "Unable to fetch users" });
     }
-
 });
 
-// GET SINGLE EMPLOYEE
-app.get("/api/employees/:id", async (req, res) => {
-
+// GET SINGLE USER
+app.get("/api/users/:id", async (req, res) => {
     try {
-
-        const [result] = await db.execute(
-            "SELECT * FROM employees WHERE id = ?",
+        const [users] = await db.execute(
+            "SELECT id, username, email FROM users WHERE id = ?",
             [req.params.id]
         );
 
-        if (result.length === 0) {
-            return res.status(404).json({
-                message: "Employee not found"
-            });
+        if (users.length === 0) {
+            return res.status(404).json({ message: "User not found" });
         }
 
-        res.json(result[0]);
-
+        res.json(users[0]);
     } catch (error) {
-
-        res.status(500).json({
-            message: error.message
-        });
-
+        console.error(error);
+        res.status(500).json({ message: "Unable to fetch user" });
     }
-
 });
 
-// ADD EMPLOYEE
-app.post("/api/employees", async (req, res) => {
-
+// ADD USER
+app.post("/api/users", async (req, res) => {
     try {
+        const { username, password, email } = req.body;
 
-        const { name, email, department, salary } = req.body;
-
-        if (!name || !email || !department || salary === undefined) {
+        if (!username || !password || !email) {
             return res.status(400).json({
                 message: "All fields are required"
             });
         }
 
+        const hashedPassword = await bcrypt.hash(password, 10);
+
         const [result] = await db.execute(
-            `INSERT INTO employees
-            (name, email, department, salary)
-            VALUES (?, ?, ?, ?)`,
-            [name, email, department, salary]
+            `INSERT INTO users (username, password, email)
+             VALUES (?, ?, ?)`,
+            [username, hashedPassword, email]
         );
 
         res.status(201).json({
             id: result.insertId,
-            message: "Employee added successfully"
+            message: "User added successfully"
         });
 
     } catch (error) {
+        console.error(error);
 
         res.status(error.code === "ER_DUP_ENTRY" ? 409 : 500).json({
             message: error.code === "ER_DUP_ENTRY"
                 ? "Email already exists"
-                : "Unable to add employee"
+                : "Unable to add user"
         });
-
     }
-
 });
 
-// UPDATE EMPLOYEE
-app.put("/api/employees/:id", async (req, res) => {
-
+// UPDATE USER
+app.put("/api/users/:id", async (req, res) => {
     try {
+        const { username, email, password } = req.body;
 
-        const { name, email, department, salary } = req.body;
-
-        if (!name || !email || !department || salary === undefined) {
+        if (!username || !email) {
             return res.status(400).json({
-                message: "All fields are required"
+                message: "Username and email are required"
             });
         }
 
-        const [result] = await db.execute(
-            `UPDATE employees
-            SET name = ?, email = ?, department = ?, salary = ?
-            WHERE id = ?`,
-            [name, email, department, salary, req.params.id]
-        );
+        let result;
+
+        if (password) {
+            const hashedPassword = await bcrypt.hash(password, 10);
+
+            [result] = await db.execute(
+                `UPDATE users
+                 SET username = ?, email = ?, password = ?
+                 WHERE id = ?`,
+                [username, email, hashedPassword, req.params.id]
+            );
+        } else {
+            [result] = await db.execute(
+                `UPDATE users
+                 SET username = ?, email = ?
+                 WHERE id = ?`,
+                [username, email, req.params.id]
+            );
+        }
 
         if (result.affectedRows === 0) {
             return res.status(404).json({
-                message: "Employee not found"
+                message: "User not found"
             });
         }
 
-        res.json({
-            message: "Employee updated successfully"
-        });
+        res.json({ message: "User updated successfully" });
 
     } catch (error) {
+        console.error(error);
 
-        res.status(500).json({
-            message: error.message
+        res.status(error.code === "ER_DUP_ENTRY" ? 409 : 500).json({
+            message: error.code === "ER_DUP_ENTRY"
+                ? "Email already exists"
+                : "Unable to update user"
         });
-
     }
-
 });
 
-// DELETE EMPLOYEE
-app.delete("/api/employees/:id", async (req, res) => {
-
+// DELETE USER
+app.delete("/api/users/:id", async (req, res) => {
     try {
-
         const [result] = await db.execute(
-            "DELETE FROM employees WHERE id = ?",
+            "DELETE FROM users WHERE id = ?",
             [req.params.id]
         );
 
         if (result.affectedRows === 0) {
             return res.status(404).json({
-                message: "Employee not found"
+                message: "User not found"
             });
         }
 
-        res.json({
-            message: "Employee deleted successfully"
-        });
+        res.json({ message: "User deleted successfully" });
 
     } catch (error) {
-
-        res.status(500).json({
-            message: error.message
-        });
-
+        console.error(error);
+        res.status(500).json({ message: "Unable to delete user" });
     }
-
 });
 
 // DASHBOARD
 app.get("/api/dashboard", async (req, res) => {
-
     try {
-
-        const [[total]] = await db.query(
-            "SELECT COUNT(*) AS totalEmployees FROM employees"
+        const [[total]] = await db.execute(
+            "SELECT COUNT(*) AS totalUsers FROM users"
         );
 
         res.json(total);
-
     } catch (error) {
-
-        res.status(500).json({
-            message: error.message
-        });
-
+        console.error(error);
+        res.status(500).json({ message: "Unable to load dashboard" });
     }
-
 });
 
 // SERVER
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, "0.0.0.0", () => {
-
     console.log(`Server running on port ${PORT}`);
-
 });
